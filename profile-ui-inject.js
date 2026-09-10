@@ -35,6 +35,12 @@
     try { return load().activeId || "cursor"; } catch { return "cursor"; }
   }
 
+  function isLocalSeat(id) {
+    const sid = String(id || activeId() || "");
+    if (mode() === "local") return true;
+    return sid === "local-d" || sid.indexOf("local-") === 0;
+  }
+
   // In the renderer, process.execPath is the Electron binary. Handed a script
   // path it launches a second app instance and ignores the script entirely, so
   // every profile command silently did nothing. ELECTRON_RUN_AS_NODE makes the
@@ -403,10 +409,12 @@
         background: transparent;
         overflow: hidden;
       }
-      #sand-app,
-      body {
-        background: #050508 !important;
+      html, body { background: #050508; }
+      body:has(.sand-access-cover) #sand-app,
+      body:has(.sand-onboarding__landing) #sand-app {
+        background: transparent !important;
       }
+      #gd-kernel { z-index: 1 !important; }
       .sand-access-cover,
       .sand-onboarding__landing {
         background: transparent !important;
@@ -454,6 +462,60 @@
       #gd-kernel-far { z-index: 1; }
       #gd-kernel-near { z-index: 3; }
       #gd-sats { z-index: 4; }
+      #gd-grok-hero {
+        position: absolute !important;
+        z-index: 5 !important;
+        pointer-events: none !important;
+        overflow: visible !important;
+        color: var(--fg, #f4f1ea);
+      }
+      #gd-grok-hero svg { width: 100%; height: 100%; display: block; overflow: visible; fill: currentColor; }
+      #gd-sky-actions {
+        position: fixed;
+        left: 50%;
+        bottom: 28px;
+        transform: translateX(-50%);
+        z-index: 999993;
+        display: flex;
+        gap: 14px;
+        padding: 0;
+        pointer-events: auto;
+        background: none;
+        border: 0;
+        box-shadow: none;
+        opacity: 1;
+        transition: opacity .2s ease;
+      }
+      #gd-sky-actions.is-out { opacity: 0; pointer-events: none; }
+      #gd-sky-actions .gd-lg-btn {
+        position: relative;
+        isolation: isolate;
+        min-height: 40px;
+        padding: 0 22px;
+        border: 0;
+        border-radius: 999px;
+        background: transparent;
+        color: #f4f1ea;
+        font: 650 12px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+        letter-spacing: 0.01em;
+        cursor: pointer;
+        overflow: hidden;
+        transform-origin: 50% 80%;
+      }
+      #gd-sky-actions .gd-lg-btn canvas.gd-lg-glass {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+        border-radius: inherit;
+      }
+      #gd-sky-actions .gd-lg-btn span {
+        position: relative;
+        z-index: 1;
+        pointer-events: none;
+        text-shadow: 0 1px 10px rgba(0,0,0,0.58);
+      }
       .gd-quota {
         display:flex; align-items:center; gap:5px; width:100%;
         margin-top:3px;
@@ -1096,6 +1158,20 @@
       const ringEl = v.querySelector("#gv-avatar-ring");
       if (!accEl || !dotEl || !statEl) return;
 
+      if (isLocalSeat(id) || (st && st.provider === "local")) {
+        accEl.textContent = "Local D";
+        dotEl.style.background = "var(--gd-green)";
+        statEl.textContent = "This Mac · no Cursor sign-in";
+        statEl.style.color = "var(--gd-green-text)";
+        const reopen = v.querySelector("#gv-btn-reopen");
+        const reset = v.querySelector("#gv-btn-reset");
+        if (reopen) reopen.style.display = "none";
+        if (reset) reset.style.display = "none";
+        const sub = v.querySelector("#gv-subtitle");
+        if (sub) sub.textContent = "Local bots on this Mac — no Cursor sign-in.";
+        return;
+      }
+
       const raw = String((st && (st.email || st.authId)) || "");
       const prov = getProviderInfo(raw || id, id);
       const mascot = getProfileMascotSvg(curProfile, id);
@@ -1309,6 +1385,11 @@
   async function loginClean(opts) {
     const reset = !!(opts && opts.reset);
     const id = activeId();
+    if (isLocalSeat(id)) {
+      unveil();
+      toast("Local D is this Mac — no Cursor sign-in");
+      return { id, action: "local" };
+    }
     if (window.__gdLoggingIn) {
       toast("Sign-in is already open in the browser for " + profileDisplayName(id));
       return { id, action: "in-flight" };
@@ -1621,31 +1702,26 @@
     catch { return; }
     const pack = logos.ORBITERS || [];
     const tints = logos.TINTS || ["#F4F1EA"];
+    let kernel = null;
     try {
-      const kernel = require(path.join(ROOT, "space-kernel.js"));
+      kernel = require(path.join(ROOT, "space-kernel.js"));
       kernel.start(pack);
     } catch (e) {
       try { fs.appendFileSync("/tmp/grokbot-renderer.log", "[kernel] " + e + "\n"); } catch (_) {}
     }
 
-    const mark = document.querySelector(".sand-grok-bot-mark");
-    if (!mark) return;
-    stripGlasses(mark);
-    mark.style.position = "relative";
-    mark.style.overflow = "visible";
-    mark.style.zIndex = "5";
-    let climb = mark.parentElement;
-    for (let i = 0; i < 4 && climb; i++) {
-      climb.style.overflow = "visible";
-      climb = climb.parentElement;
-    }
     const leftover = document.getElementById("gd-orbit");
     if (leftover) leftover.remove();
-
+    const mark = document.getElementById("gd-grok-hero")
+      || (kernel && kernel.officialHeroMark && kernel.officialHeroMark());
+    if (!mark) return;
+    stripGlasses(mark);
+    mark.style.overflow = "visible";
     applyBotTint(mark, tints);
     if (!mark._gdTintCycle) {
       mark._gdTintCycle = setInterval(() => {
-        const live = document.querySelector(".sand-grok-bot-mark");
+        const live = document.getElementById("gd-grok-hero")
+          || (kernel && kernel.officialHeroMark && kernel.officialHeroMark());
         if (!live) {
           clearInterval(mark._gdTintCycle);
           mark._gdTintCycle = null;
@@ -1696,12 +1772,7 @@
   }
 
   function mountCoverSchemeToggle(cover) {
-    const host = (cover && cover.classList && (
-      cover.classList.contains("sand-access-cover")
-      || cover.classList.contains("sand-onboarding__landing")
-    ))
-      ? cover
-      : document.body;
+    const host = document.body;
     if (!host) return;
     let btn = document.getElementById("gd-scheme-toggle");
     if (!btn) {
@@ -1760,6 +1831,38 @@
         }
       }
     });
+    if (isLocalSeat()) {
+      const signInCta = (el) => {
+        if (!el || el.id === "gd-scheme-toggle") return false;
+        const t = String(el.textContent || el.getAttribute("aria-label") || "");
+        return /sign[\s-]*in|log[\s-]*in|check access|open clean browser/i.test(t);
+      };
+      cover.querySelectorAll("button, a, [role='button']").forEach((b) => {
+        if (!signInCta(b)) return;
+        b.style.display = "none";
+        b.setAttribute("aria-hidden", "true");
+        if ("disabled" in b) b.disabled = true;
+      });
+      cover.querySelectorAll("p, span, div, h2, h3").forEach((el) => {
+        if (el.children.length) return;
+        const t = String(el.textContent || "").trim();
+        if (/sign in with a clean browser|sign in to continue|log in to continue|check what this account needs/i.test(t)) {
+          el.textContent = "Local bots on this Mac — no Cursor sign-in.";
+        }
+      });
+      if (!cover._gdLocalSignBlock) {
+        cover._gdLocalSignBlock = true;
+        cover.addEventListener("click", (e) => {
+          const t = e.target && e.target.closest && e.target.closest("button, a, [role='button']");
+          if (!t || t.id === "gd-scheme-toggle") return;
+          const label = String(t.textContent || t.getAttribute("aria-label") || "");
+          if (!/sign[\s-]*in|log[\s-]*in|check access|open clean browser/i.test(label)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          toast("Local D runs on this Mac — no Cursor sign-in");
+        }, true);
+      }
+    }
     const btn = cover.querySelector(".sand-access-cover button") || cover.querySelector("button");
     if (btn && (btn.textContent.includes("Check Access") || btn.textContent.includes("Switch Seat"))) {
       btn.textContent = "Switch Seat / Add Non-Grok Seat";
@@ -1771,6 +1874,82 @@
         });
       }
     }
+    try { mountSkyActions(); } catch (_) {}
+  }
+
+  function skyHost() {
+    return document.querySelector(".sand-access-cover")
+      || document.querySelector(".sand-onboarding__landing");
+  }
+
+  function skyCleared() {
+    if (window.__gdSkyCleared) return true;
+    return !!uiPrefs().skyCleared;
+  }
+
+  function hideSkySurfaces() {
+    document.querySelectorAll(".sand-access-cover, .sand-onboarding__landing").forEach((n) => {
+      n.style.display = "none";
+      n.setAttribute("aria-hidden", "true");
+    });
+  }
+
+  function dismissSky() {
+    window.__gdSkyCleared = true;
+    setUiPref("skyCleared", true);
+    hideSkySurfaces();
+    const bar = document.getElementById("gd-sky-actions");
+    if (!bar) return;
+    try { require(path.join(ROOT, "liquid-glass-btn.js")).stop(); } catch (_) {}
+    bar.classList.add("is-out");
+    setTimeout(() => { if (bar.parentNode) bar.remove(); }, 220);
+  }
+
+  function mountSkyActions() {
+    if (skyCleared()) {
+      window.__gdSkyCleared = true;
+      hideSkySurfaces();
+      const leftover = document.getElementById("gd-sky-actions");
+      if (leftover) leftover.remove();
+      try { require(path.join(ROOT, "liquid-glass-btn.js")).stop(); } catch (_) {}
+      return;
+    }
+    if (!skyHost()) {
+      const leftover = document.getElementById("gd-sky-actions");
+      if (leftover) leftover.remove();
+      try { require(path.join(ROOT, "liquid-glass-btn.js")).stop(); } catch (_) {}
+      return;
+    }
+    if (document.getElementById("gd-sky-actions")) return;
+    const bar = document.createElement("div");
+    bar.id = "gd-sky-actions";
+    bar.innerHTML = `
+      <button type="button" class="gd-lg-btn" id="gd-sky-continue">Continue</button>
+      <button type="button" class="gd-lg-btn" id="gd-sky-local">This Mac only</button>
+      <button type="button" class="gd-lg-btn" id="gd-sky-cursor">Set up with Cursor</button>
+    `;
+    document.body.appendChild(bar);
+    bar.querySelector("#gd-sky-continue").addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      dismissSky();
+    });
+    bar.querySelector("#gd-sky-local").addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!isLocalSeat()) {
+        toast("Switching to Local D…");
+        switchTo("local-d");
+      }
+      dismissSky();
+    });
+    bar.querySelector("#gd-sky-cursor").addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      dismissSky();
+      startOnboarding(true);
+    });
+    try { require(path.join(ROOT, "liquid-glass-btn.js")).start(bar); } catch (_) {}
   }
 
   async function keepCursorComputer() {
@@ -1829,6 +2008,7 @@
       if (toolbar && toolbar.style.display === "none") toolbar.style.display = "";
       paintLoginChip();
       wirePlasmaSeatOrb();
+      try { mountSkyActions(); } catch (_) {}
     } catch (e) {
       try { fs.appendFileSync("/tmp/grokbot-renderer.log", "[restore-ui] " + e + "\n"); } catch (_) {}
     }
@@ -2667,14 +2847,14 @@
           </div>
           <div class="gd-railacts">
             <button type="button" id="grok-menu-add-seat" class="gd-iconbtn is-primary" title="Add seat">${ICONS.plus}</button>
-            <button type="button" id="grok-menu-clean-login" class="gd-iconbtn" title="Open Sign-In">${ICONS.browser}</button>
+            ${isLocalSeat(id) || (profile && profile.kind === "local") ? "" : `<button type="button" id="grok-menu-clean-login" class="gd-iconbtn" title="Open Sign-In">${ICONS.browser}</button>`}
             <button type="button" id="grok-menu-pick-icon" class="gd-iconbtn" title="Change icon">${ICONS.palette}</button>
           </div>
           ${fallOverBlock()}
-          <button type="button" id="grok-menu-reset-login" class="whimsical-model-item is-danger">
+          ${isLocalSeat(id) || (profile && profile.kind === "local") ? "" : `<button type="button" id="grok-menu-reset-login" class="whimsical-model-item is-danger">
             ${ICONS.reset}
             <span style="font-size:11px;font-weight:650">Reset session</span>
-          </button>
+          </button>`}
         </div>
       </div>
     `;
@@ -2808,7 +2988,8 @@
         switchTo("local-d", { takeover: true });
       });
     }
-    menu.querySelector("#grok-menu-reset-login").addEventListener("click", () => {
+    const resetEl = menu.querySelector("#grok-menu-reset-login");
+    if (resetEl) resetEl.addEventListener("click", () => {
       closeSeatActionMenu();
       toast("Resetting browser profile for " + profileDisplayName(id) + "…");
       loginClean({ reset: true }).catch((e) => {
@@ -2816,7 +2997,8 @@
         toast("Reset failed. Please retry.");
       });
     });
-    menu.querySelector("#grok-menu-clean-login").addEventListener("click", () => {
+    const loginEl = menu.querySelector("#grok-menu-clean-login");
+    if (loginEl) loginEl.addEventListener("click", () => {
       closeSeatActionMenu();
       loginClean({ reset: false }).catch((e) => {
         logRendererError("login", e);
@@ -3278,6 +3460,9 @@
   }
 
   async function identity() {
+    if (isLocalSeat()) {
+      return { kind: "logged-in", name: "Local D", provider: "local", authId: "local|d" };
+    }
     const r = await pageCall("return await window.desktop.cursorAccount.getStatus()", 2500);
     const raw = (r && r.ok && r.value) || { kind: "unknown", error: r && r.error };
     try {
@@ -3397,6 +3582,9 @@
   }
 
   function inject() {
+    try {
+      if (uiPrefs().skyCleared) window.__gdSkyCleared = true;
+    } catch (_) {}
     restoreGorgeousUi();
     // Real picker is the packed liquid-glass orbs. Do not draw a second bar.
     // Give those orbs a soap-bubble rim that reflects their own contents.

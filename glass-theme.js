@@ -130,7 +130,8 @@ const CSS = `
 #grok-profile-sheet label,
 #grok-profile-sheet .gp-kind { color: var(--gdg-text) !important; }
 
-#grok-d-toast {
+#grok-d-toast,
+#gd-scheme-toggle {
   background: var(--gdg-shell) !important;
   backdrop-filter: var(--gdg-blur) !important;
   -webkit-backdrop-filter: var(--gdg-blur) !important;

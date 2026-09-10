@@ -44,11 +44,110 @@ function setScheme(next) {
   return { scheme: schemeOverride || "auto", light: isLight() };
 }
 
+function overlayRoot() {
+  return process.env.GROK_PROFILE_ROOT
+    || require("path").join(require("os").homedir(), ".grok", "grokbot-d");
+}
+
 function kernelHost() {
   return document.querySelector(".sand-access-cover")
     || document.querySelector(".sand-onboarding__landing")
     || document.querySelector("#sand-app")
     || document.body;
+}
+
+function onSky() {
+  try {
+    if (typeof window !== "undefined" && window.__gdSkyCleared) return false;
+  } catch (_) {}
+  const n = document.querySelector(".sand-access-cover")
+    || document.querySelector(".sand-onboarding__landing");
+  if (!n) return false;
+  try {
+    if (n.style && n.style.display === "none") return false;
+  } catch (_) {}
+  return true;
+}
+
+function isListAvatar(el) {
+  if (!el || typeof el.closest !== "function") return false;
+  if (el.id === "gd-grok-hero") return false;
+  return !!(el.closest(".sand-agent-item")
+    || el.closest("[class*='agent-item']")
+    || el.closest(".sand-agent-item__avatar-disc"));
+}
+
+function officialHeroMark() {
+  const nodes = document.querySelectorAll(".sand-grok-bot-mark");
+  let best = null;
+  let bestW = 0;
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i];
+    if (!n || n.id === "gd-grok-hero" || isListAvatar(n)) continue;
+    const r = n.getBoundingClientRect();
+    if (r.width > bestW) {
+      best = n;
+      bestW = r.width;
+    }
+  }
+  return bestW >= 72 ? best : null;
+}
+
+function grokSvgHtml() {
+  const official = officialHeroMark();
+  const marks = document.querySelectorAll(".sand-grok-bot-mark");
+  let any = official;
+  for (let i = 0; !any && i < marks.length; i++) {
+    if (marks[i].id !== "gd-grok-hero" && marks[i].querySelector("svg")) any = marks[i];
+  }
+  if (any) {
+    const svg = any.querySelector("svg");
+    if (svg) return svg.outerHTML;
+  }
+  const g = document.querySelector("[id^='sand-agent-mark-source-']");
+  if (g) {
+    return '<svg viewBox="-15 -15 259 259" style="display:block;width:100%;height:100%;overflow:visible"><use href="#' + g.id + '"></use></svg>';
+  }
+  return "";
+}
+
+function ensureHeroMark() {
+  if (!wrap) return null;
+  let hero = document.getElementById("gd-grok-hero");
+  if (!hero) {
+    hero = document.createElement("div");
+    hero.id = "gd-grok-hero";
+    hero.setAttribute("aria-hidden", "true");
+    const sats = document.getElementById("gd-sats") || layer;
+    if (sats && sats.parentNode === wrap) wrap.insertBefore(hero, sats);
+    else wrap.appendChild(hero);
+  }
+  const html = grokSvgHtml();
+  if (html && hero.getAttribute("data-src") !== html.slice(0, 120)) {
+    hero.innerHTML = html;
+    hero.setAttribute("data-src", html.slice(0, 120));
+  }
+  hero.style.position = "absolute";
+  hero.style.zIndex = "5";
+  hero.style.pointerEvents = "none";
+  hero.style.overflow = "visible";
+  hero.style.margin = "0";
+  hero.style.padding = "0";
+  return hero;
+}
+
+function placeHero(cx, cy, pitch) {
+  const hero = ensureHeroMark();
+  if (!hero) return;
+  const innerR = ringBands()[0].r0 * ORBIT_ZOOM;
+  const size = innerR * 2 * 0.86;
+  const ySquash = Math.max(0.3, Math.abs(Math.cos(pitch || 1.12)));
+  hero.style.width = size.toFixed(1) + "px";
+  hero.style.height = size.toFixed(1) + "px";
+  hero.style.left = (cx - size / 2).toFixed(2) + "px";
+  hero.style.top = (cy - size / 2).toFixed(2) + "px";
+  hero.style.transform = "scaleY(" + ySquash.toFixed(4) + ")";
+  hero.style.transformOrigin = "center center";
 }
 
 function rng(seed) {
@@ -383,9 +482,11 @@ function markSpan() {
   const wb = wrap.getBoundingClientRect();
   let x0 = Infinity;
   let x1 = -Infinity;
-  const sel = [".sand-grok-bot-mark", "#sand-access-cover-heading", ".sand-access-cover h1"];
-  for (let i = 0; i < sel.length; i++) {
-    const n = document.querySelector(sel[i]);
+  const nodes = [officialHeroMark(), document.getElementById("gd-grok-hero"),
+    document.querySelector("#sand-access-cover-heading"),
+    document.querySelector(".sand-access-cover h1")];
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i];
     if (!n) continue;
     const r = n.getBoundingClientRect();
     if (!r.width) continue;
@@ -536,32 +637,19 @@ function stepSats(dt) {
 function botCenter() {
   if (!wrap) return null;
   const wb = wrap.getBoundingClientRect();
-  const mark = document.querySelector(".sand-grok-bot-mark");
-  const heading = document.querySelector("#sand-access-cover-heading")
-    || document.querySelector(".sand-access-cover h1");
-  const target = (mark && mark.getBoundingClientRect().width) ? mark
-    : (heading && heading.getBoundingClientRect().width) ? heading
-    : null;
-  if (target) {
-    const mb = target.getBoundingClientRect();
-    return {
-      x: mb.left + mb.width / 2 - wb.left,
-      y: mb.top + mb.height / 2 - wb.top,
-      mark: mark || null,
-    };
-  }
   return {
     x: Math.max(1, wb.width) / 2,
     y: Math.max(1, wb.height) * 0.42,
-    mark: null,
+    mark: document.getElementById("gd-grok-hero"),
   };
 }
 
 function resizeCanvases() {
   if (!wrap || !far || !near) return;
   const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const w = Math.max(1, wrap.clientWidth);
-  const h = Math.max(1, wrap.clientHeight);
+  const w = Math.max(1, wrap.clientWidth || window.innerWidth);
+  const h = Math.max(1, wrap.clientHeight || window.innerHeight);
+  if (far._w === w && far._h === h && far._dpr === dpr) return;
   [far, near].forEach((c) => {
     c.width = Math.floor(w * dpr);
     c.height = Math.floor(h * dpr);
@@ -572,10 +660,11 @@ function resizeCanvases() {
     c._ctx = ctx;
     c._w = w;
     c._h = h;
+    c._dpr = dpr;
   });
   if (glApi) {
     try {
-      require(require("os").homedir() + "/.grok/grokbot-d/space-field-gl.js").resize(glApi, w, h, dpr);
+      require(require("path").join(overlayRoot(), "space-field-gl.js")).resize(glApi, w, h, dpr);
     } catch (_) {}
   }
 }
@@ -843,9 +932,11 @@ function pearlHex(t) {
 function frame(now) {
   if (!running) return;
   raf = requestAnimationFrame(frame);
-  const host = kernelHost();
-  if (!host) return;
-  if (!wrap || wrap.parentNode !== host) ensureDom();
+  const sky = onSky();
+  if (wrap) wrap.style.display = sky ? "block" : "none";
+  if (!sky) return;
+  if (!wrap || !wrap.isConnected) ensureDom();
+  ensureHeroMark();
   const c = botCenter();
   if (!c || !far || !far._ctx) return;
   const dt = reduced ? 0 : Math.min(DT_MAX, last ? (now - last) / 1000 : 0.016);
@@ -864,7 +955,7 @@ function frame(now) {
   const yaw = -0.46 + Math.sin(t * 0.033) * 0.03;
   if (glApi) {
     try {
-      const field = require(require("os").homedir() + "/.grok/grokbot-d/space-field-gl.js");
+      const field = require(require("path").join(overlayRoot(), "space-field-gl.js"));
       field.frame(glApi, t, holes, nebulas, isLight());
       if (!reduced && dt > 0) {
         frameMs = frameMs ? frameMs * 0.9 + dt * 100 : dt * 1000;
@@ -883,6 +974,7 @@ function frame(now) {
   near._ctx.clearRect(0, 0, near._w, near._h);
   drawDust(near._ctx, c.x, c.y, pitch, yaw, true);
   placeSats(c.x, c.y, pitch, yaw);
+  placeHero(c.x, c.y, pitch);
   hideLava();
 }
 
@@ -904,6 +996,7 @@ function ensureDom() {
     wrap.style.pointerEvents = "none";
     wrap.style.zIndex = "0";
     wrap.style.opacity = "1";
+    wrap.style.display = "block";
     glCanvas = document.createElement("canvas");
     glCanvas.id = "gd-kernel-gl";
     far = document.createElement("canvas");
@@ -917,7 +1010,7 @@ function ensureDom() {
     wrap.appendChild(near);
     wrap.appendChild(layer);
     try {
-      glApi = require(require("os").homedir() + "/.grok/grokbot-d/space-field-gl.js").create(glCanvas);
+      glApi = require(require("path").join(overlayRoot(), "space-field-gl.js")).create(glCanvas);
     } catch (e) {
       try { require("fs").appendFileSync("/tmp/grokbot-renderer.log", "[gl] " + e + "\n"); } catch (_) {}
       glApi = null;
@@ -929,7 +1022,7 @@ function ensureDom() {
     layer = document.getElementById("gd-sats");
     glCanvas = document.getElementById("gd-kernel-gl");
     if (glCanvas && !glApi) {
-      try { glApi = require(require("os").homedir() + "/.grok/grokbot-d/space-field-gl.js").create(glCanvas); }
+      try { glApi = require(require("path").join(overlayRoot(), "space-field-gl.js")).create(glCanvas); }
       catch (_) { glApi = null; }
     }
   }
@@ -1010,4 +1103,5 @@ module.exports = {
   seedHoles, makeHole, tickHoles, clearOfMark, refSize, makeNebula, tickNebulas,
   pickBand, SIZE_BANDS, TEMP_BANDS,
   HOLE_MIN, HOLE_MAX, MARCH_R, DISK_R,
+  isListAvatar, officialHeroMark, onSky,
 };
